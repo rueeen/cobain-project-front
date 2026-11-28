@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import api from '../api'
+import Filtros from '../components/Filtros'
 
 const periodos = {
   d: 'Último día', w: 'Última semana', m: 'Último mes', y: 'Último año',
@@ -36,6 +37,14 @@ function TipoMedio(props) {
   </select>
 }
 
+function nombreMedio(busqueda) {
+  return busqueda.medio_nombre ?? busqueda.medio ?? ''
+}
+
+function opcionesHistorial(valores) {
+  return [...new Set(valores.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es-CL'))
+}
+
 export default function Medios() {
   const [medios, setMedios] = useState([])
   const [nombre, setNombre] = useState('')
@@ -46,6 +55,7 @@ export default function Medios() {
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
   const [busquedas, setBusquedas] = useState([])
+  const [filtrosHistorial, setFiltrosHistorial] = useState({})
   const [versionHistorial, setVersionHistorial] = useState(0)
   const [cargandoHistorial, setCargandoHistorial] = useState(true)
   const [errorHistorial, setErrorHistorial] = useState('')
@@ -171,6 +181,17 @@ export default function Medios() {
     }
   }
 
+  const camposHistorial = [
+    { nombre: 'medio', etiqueta: 'Medio', opciones: opcionesHistorial(busquedas.map(nombreMedio)) },
+    { nombre: 'termino', etiqueta: 'Término', opciones: opcionesHistorial(busquedas.map(busqueda => busqueda.termino)) },
+  ]
+  const visibles = busquedas.filter(busqueda =>
+    (!filtrosHistorial.medio || nombreMedio(busqueda) === filtrosHistorial.medio) &&
+    (!filtrosHistorial.termino || busqueda.termino === filtrosHistorial.termino)
+  )
+  const nuevos = visibles.reduce((total, busqueda) => total + (busqueda.nuevos ?? 0), 0)
+  const sinResultados = visibles.filter(busqueda => busqueda.resultados === 0).length
+
   return <>
     <h1>Administrar medios</h1>
     <section className="panel bloque">
@@ -223,17 +244,24 @@ export default function Medios() {
             <label>Hasta<input type="date" required value={hasta} onChange={e => setHasta(e.target.value)} /></label>
           </>}
         </div>
-        <p>La ejecución manual procesa como máximo 2 búsquedas y 10 artículos. Para cargar años completos usa el comando <code>carga_historica</code> en el servidor.</p>
+        <p>La búsqueda diaria automática revisa cada combinación de medio y término una vez cada 7 días. La ejecución manual procesa como máximo 2 búsquedas y 10 artículos.</p>
         {errorPipeline && <p role="alert">{errorPipeline}</p>}
         <button disabled={ejecutando}>Ejecutar pipeline ahora</button>
       </form>
       {ejecutando && <p role="status"><span className="spinner" aria-hidden="true" /> Ejecutando pipeline…</p>}
-      {resumen && <div role="status">
-        <p>Estado: {resumen.estado}</p>
+      {resumen?.estado === 'sin_consultas' ? (
+        <p role="status">No hay consultas activas. Ejecuta <code>sembrar_consultas</code> en el servidor.</p>
+      ) : resumen && <div role="status">
+        {resumen.estado && <p>Estado: {resumen.estado}</p>}
         <dl>{[
           ['consultas_serper', 'Consultas Serper'],
           ['consultas_omitidas', 'Búsquedas omitidas (ya realizadas)'],
           ['duplicados', 'Notas duplicadas evitadas'],
+          ['urls_invalidas', 'URLs inválidas'],
+          ['urls_fuera_de_medio', 'Resultados de otros sitios'],
+          ['urls_redireccion_resueltas', 'Redirecciones de Google resueltas'],
+          ['urls_no_resueltas', 'Redirecciones sin resolver'],
+          ['consultas_pendientes_hoy', 'Consultas pendientes hoy'],
           ['articulos_nuevos', 'Artículos nuevos'],
           ['descargados', 'Artículos descargados'],
           ['analizados', 'Artículos analizados'],
@@ -250,21 +278,34 @@ export default function Medios() {
     <section className="panel bloque">
       <h2>Últimas búsquedas</h2>
       {cargandoHistorial ? <p role="status">Cargando búsquedas…</p> :
-        errorHistorial ? <p role="alert">{errorHistorial}</p> :
-          busquedas.length === 0 ? <p>No hay búsquedas registradas.</p> :
+        errorHistorial ? <p role="alert">{errorHistorial}</p> : <>
+          <Filtros campos={camposHistorial} valores={filtrosHistorial} onChange={setFiltrosHistorial} />
+          <p role="status">
+            Búsquedas: {visibles.length} · Nuevos: {nuevos} · Búsquedas con 0 resultados: {sinResultados}
+          </p>
+          {visibles.length === 0 ? (
+            <p>{busquedas.length ? 'No hay búsquedas que coincidan con los filtros.' : 'No hay búsquedas registradas.'}</p>
+          ) : (
             <div className="tabla" tabIndex="0" role="region" aria-label="Últimas búsquedas"><table>
-              <thead><tr>{['Fecha', 'Medio', 'Periodo', 'Página', 'Resultados', 'Nuevos', 'Estado HTTP'].map(titulo =>
-                <th key={titulo} scope="col">{titulo}</th>)}</tr></thead>
-              <tbody>{busquedas.map(busqueda => <tr key={busqueda.id}>
+              <thead><tr>{[
+                'Fecha', 'Medio', 'Término', 'Periodo', 'Página', 'Resultados', 'Nuevos',
+                'Redirecciones (resueltas / sin resolver)', 'Otros sitios', 'Estado HTTP',
+              ].map(titulo => <th key={titulo} scope="col">{titulo}</th>)}</tr></thead>
+              <tbody>{visibles.map((busqueda, indice) => <tr key={busqueda.id ?? `fila-${indice}`}>
                 <td>{busqueda.fecha ? formatoFecha.format(new Date(busqueda.fecha)) : '—'}</td>
-                <td>{busqueda.medio_nombre ?? busqueda.medio ?? '—'}</td>
+                <td>{nombreMedio(busqueda) || '—'}</td>
+                <td>{busqueda.termino || '—'}</td>
                 <td>{textoPeriodo(busqueda.tbs)}</td>
                 <td>{busqueda.pagina ?? '—'}</td>
                 <td>{busqueda.resultados ?? '—'}</td>
                 <td>{busqueda.nuevos ?? '—'}</td>
+                <td>{busqueda.resueltas ?? '—'} / {busqueda.no_resueltas ?? '—'}</td>
+                <td>{busqueda.fuera_de_medio ?? '—'}</td>
                 <td>{busqueda.estado_http ?? busqueda.status_http ?? busqueda.http_status ?? '—'}</td>
               </tr>)}</tbody>
-            </table></div>}
+            </table></div>
+          )}
+        </>}
     </section>
   </>
 }

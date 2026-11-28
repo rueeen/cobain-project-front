@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import api from '../api'
 import Filtros, { parametros } from '../components/Filtros'
 
-const estados = ['pendiente', 'descargado', 'analizado', 'descartado', 'duplicado', 'error'].map(valor => ({
-  valor, etiqueta: valor[0].toUpperCase() + valor.slice(1),
+const estados = ['pendiente', 'descargado', 'analizado', 'descartado', 'duplicado', 'error', 'sin_coincidencia'].map(valor => ({
+  valor, etiqueta: valor === 'sin_coincidencia' ? 'Sin relación con el tema' : valor[0].toUpperCase() + valor.slice(1),
 }))
 
 const tiposNota = {

@@ -103,6 +103,7 @@ export default function Dashboard() {
       <TarjetaResumen titulo="Consultas Serper este mes" valor={resumen?.consultas_serper_mes} />
       <TarjetaResumen titulo="Duplicados evitados" valor={resumen?.articulos_duplicados} />
       <TarjetaResumen titulo="Pendientes de reintento" valor={resumen?.pendientes_reintento} />
+      <TarjetaResumen titulo="Notas descartadas por prefiltro" valor={resumen?.articulos_sin_coincidencia} />
     </dl>
     <Filtros campos={filtrosDemograficos} valores={valores} onChange={setValores} />
     {cargando && <p role="status">Cargando estadísticas…</p>}

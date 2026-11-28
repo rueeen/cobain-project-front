@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import api from '../api'
 import Filtros, { parametros } from '../components/Filtros'
 
-const estados = ['pendiente', 'descargado', 'analizado', 'descartado', 'error'].map(valor => ({
+const estados = ['pendiente', 'descargado', 'analizado', 'descartado', 'duplicado', 'error'].map(valor => ({
   valor, etiqueta: valor[0].toUpperCase() + valor.slice(1),
 }))
 
@@ -13,6 +13,15 @@ const tiposNota = {
   opinion: 'Opinión',
   otro: 'Otro',
 }
+
+const etiquetasError = new Map([
+  ['timeout', 'Tiempo agotado'],
+  ['http_5xx', 'Error del sitio'],
+  ['http_4xx', 'No disponible'],
+  ['robots', 'Bloqueado por el sitio'],
+  ['sin_texto', 'Sin texto'],
+  ['api_claude', 'Error de análisis'],
+])
 
 function fechaPublicacion(fecha) {
   // Django envía una fecha de calendario ISO, sin hora ni zona horaria.
@@ -76,7 +85,7 @@ export default function Articulos() {
     {cargando ? <p role="status">Cargando artículos…</p> : error ? <p role="alert">{error}</p> :
       articulos.length === 0 ? <p>No hay artículos para estos filtros.</p> :
         <div className="panel tabla" tabIndex="0" role="region" aria-label="Artículos analizados"><table>
-          <thead><tr>{['Medio', 'Fecha', 'Título', 'Tipo de nota', 'Pautas OMS', 'Línea de ayuda'].map(titulo =>
+          <thead><tr>{['Medio', 'Fecha', 'Título', 'Tipo de nota', 'Pautas OMS', 'Línea de ayuda', 'Intentos'].map(titulo =>
             <th key={titulo} scope="col">{titulo}</th>)}</tr></thead>
           <tbody>{articulos.map(nota => {
             const enlace = enlaceSeguro(nota.url)
@@ -86,6 +95,11 @@ export default function Articulos() {
               <td>{tiposNota[nota.tipo_nota] ?? '—'}</td>
               <td><Indicador valor={nota.cumple_pautas_oms} /></td>
               <td><Indicador valor={nota.incluye_linea_ayuda} /></td>
+              <td>
+                {nota.intentos ?? '—'}
+                {nota.estado === 'error' && nota.ultimo_error &&
+                  <div>{etiquetasError.get(nota.ultimo_error) ?? nota.ultimo_error}</div>}
+              </td>
             </tr>
           })}</tbody>
         </table></div>}

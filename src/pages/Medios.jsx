@@ -1,10 +1,54 @@
 import { useEffect, useState } from 'react'
 import api from '../api'
 
+const periodos = {
+  d: 'Último día', w: 'Última semana', m: 'Último mes', y: 'Último año',
+}
+const zona = 'America/Santiago'
+const formatoFecha = new Intl.DateTimeFormat('es-CL', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: zona,
+})
+const formatoDia = new Intl.DateTimeFormat('sv-SE', { timeZone: zona })
+
+function textoPeriodo(tbs) {
+  const relativo = /^qdr:([dwmy])$/.exec(tbs ?? '')
+  if (relativo) return periodos[relativo[1]]
+  const rango = /^cdr:1,cd_min:(\d{1,2})\/(\d{1,2})\/(\d{4}),cd_max:(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(tbs ?? '')
+  if (!rango) return '—'
+  const [, mesDesde, diaDesde, anioDesde, mesHasta, diaHasta, anioHasta] = rango
+  const fecha = (dia, mes, anio) => `${dia.padStart(2, '0')}-${mes.padStart(2, '0')}-${anio}`
+  return `${fecha(diaDesde, mesDesde, anioDesde)} a ${fecha(diaHasta, mesHasta, anioHasta)}`
+}
+
+function mensajeApi(fallo, alternativo) {
+  const { status, data } = fallo.response ?? {}
+  if (status === 503) return data?.detail || alternativo
+  if (status !== 400 || !data) return alternativo
+  if (typeof data === 'string') return data
+  return Object.entries(data)
+    .map(([campo, errores]) => `${campo}: ${[errores].flat().join(', ')}`).join(' ') || alternativo
+}
+
+function TipoMedio(props) {
+  return <select {...props}>
+    <option value="local">Local</option>
+    <option value="nacional">Nacional</option>
+  </select>
+}
+
 export default function Medios() {
   const [medios, setMedios] = useState([])
   const [nombre, setNombre] = useState('')
   const [url, setUrl] = useState('')
+  const [tipo, setTipo] = useState('local')
+  const [ruta, setRuta] = useState('')
+  const [periodo, setPeriodo] = useState('w')
+  const [desde, setDesde] = useState('')
+  const [hasta, setHasta] = useState('')
+  const [busquedas, setBusquedas] = useState([])
+  const [versionHistorial, setVersionHistorial] = useState(0)
+  const [cargandoHistorial, setCargandoHistorial] = useState(true)
+  const [errorHistorial, setErrorHistorial] = useState('')
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [ejecutando, setEjecutando] = useState(false)
@@ -29,6 +73,25 @@ export default function Medios() {
     return () => control.abort()
   }, [])
 
+  useEffect(() => {
+    const control = new AbortController()
+    async function cargarHistorial() {
+      setCargandoHistorial(true)
+      setErrorHistorial('')
+      try {
+        const { data } = await api.get('/busquedas/', { signal: control.signal })
+        if (!Array.isArray(data)) throw new Error('Se esperaba una lista')
+        setBusquedas(data)
+      } catch {
+        if (!control.signal.aborted) setErrorHistorial('No fue posible cargar las búsquedas.')
+      } finally {
+        if (!control.signal.aborted) setCargandoHistorial(false)
+      }
+    }
+    cargarHistorial()
+    return () => control.abort()
+  }, [versionHistorial])
+
   async function agregar(evento) {
     evento.preventDefault()
     setGuardando(true)
@@ -40,47 +103,71 @@ export default function Medios() {
         return
       }
       const dominio = direccion.hostname.toLowerCase().replace(/^www\./, '')
-      const { data } = await api.post('/medios/', { nombre: nombre.trim(), dominio, activo: true })
+      const seccion = ruta.trim() || (direccion.pathname === '/' ? '' : direccion.pathname)
+      const { data } = await api.post('/medios/', {
+        nombre: nombre.trim(), dominio, tipo, ruta: seccion, activo: true,
+      })
       setMedios(lista => [...lista, data])
       setNombre('')
       setUrl('')
+      setTipo('local')
+      setRuta('')
     } catch (fallo) {
-      const respuesta = fallo.response
-      const datos = respuesta?.status === 400 ? respuesta.data : null
-      const mensaje = typeof datos === 'string' ? datos : Object.entries(datos ?? {})
-        .map(([campo, errores]) => `${campo}: ${[errores].flat().join(', ')}`).join(' ')
-      setError(mensaje || 'No fue posible agregar el medio.')
+      setError(mensajeApi(fallo, 'No fue posible agregar el medio.'))
     } finally {
       setGuardando(false)
     }
   }
 
-  async function alternar(medio) {
+  async function actualizar(medio, cambios) {
     setGuardando(true)
     setError('')
     try {
-      const { data } = await api.patch(`/medios/${encodeURIComponent(medio.id)}/`, { activo: !medio.activo })
+      const { data } = await api.patch(`/medios/${encodeURIComponent(medio.id)}/`, cambios)
       setMedios(lista => lista.map(item => item.id === medio.id ? { ...item, ...data } : item))
-    } catch {
-      setError('No fue posible actualizar el estado del medio.')
+    } catch (fallo) {
+      setError(mensajeApi(fallo, 'No fue posible actualizar el medio.'))
     } finally {
       setGuardando(false)
     }
   }
 
-  async function ejecutar() {
-    setEjecutando(true)
+  function guardar(evento, medio) {
+    evento.preventDefault()
+    const campos = new FormData(evento.currentTarget)
+    actualizar(medio, { tipo: campos.get('tipo'), ruta: campos.get('ruta').trim() })
+  }
+
+  async function ejecutar(evento) {
+    evento.preventDefault()
     setResumen(null)
     setErrorPipeline('')
+    const cuerpo = periodo === 'personalizado' ? { desde, hasta } : { periodo }
+
+    if (periodo === 'personalizado') {
+      let mensaje
+      // Las fechas ISO representan días de calendario, separados aquí en UTC.
+      if (!desde || !hasta) mensaje = 'Ingresa ambas fechas.'
+      else if (desde > hasta) mensaje = 'Desde debe ser anterior o igual a Hasta.'
+      else if (hasta > formatoDia.format(new Date())) mensaje = 'Hasta no puede ser una fecha futura.'
+      else if ((Date.parse(hasta) - Date.parse(desde)) / 86400000 > 366) {
+        mensaje = 'El rango no puede superar 366 días.'
+      }
+      if (mensaje) {
+        setErrorPipeline(mensaje)
+        return
+      }
+    }
+
+    setEjecutando(true)
     try {
-      const { data } = await api.post('/pipeline/ejecutar/', null, { timeout: 120000 })
+      const { data } = await api.post('/pipeline/ejecutar/', cuerpo, { timeout: 120000 })
       setResumen(data)
     } catch (fallo) {
-      const respuesta = fallo.response
-      const detalle = respuesta?.status === 503 ? respuesta.data?.detail : null
-      setErrorPipeline(detalle || 'No fue posible obtener el resultado del pipeline.')
+      setErrorPipeline(mensajeApi(fallo, 'No fue posible obtener el resultado del pipeline.'))
     } finally {
       setEjecutando(false)
+      setVersionHistorial(version => version + 1)
     }
   }
 
@@ -91,30 +178,62 @@ export default function Medios() {
       <form className="formulario-linea" onSubmit={agregar}>
         <label>Nombre<input required value={nombre} onChange={e => setNombre(e.target.value)} /></label>
         <label>URL<input type="url" required value={url} onChange={e => setUrl(e.target.value)} /></label>
+        <label>Tipo<TipoMedio value={tipo} onChange={e => setTipo(e.target.value)} /></label>
+        <label>Sección (ruta)<input value={ruta} onChange={e => setRuta(e.target.value)} placeholder="/aqui-arica" /></label>
         <button disabled={cargando || guardando}>Agregar medio</button>
       </form>
       {error && <p role="alert">{error}</p>}
       {cargando ? <p role="status">Cargando medios…</p> : medios.length > 0 &&
         <div className="tabla" tabIndex="0" role="region" aria-label="Medios registrados"><table>
-          <thead><tr><th scope="col">Medio</th><th scope="col">Estado</th><th scope="col">Acción</th></tr></thead>
-          <tbody>{medios.map(medio => <tr key={medio.id}>
-            <td>{medio.nombre}</td><td>{medio.activo ? 'Activo' : 'Inactivo'}</td>
-            <td><button className="secundario" disabled={guardando} onClick={() => alternar(medio)}>
-              {medio.activo ? 'Desactivar' : 'Activar'}
-            </button></td>
-          </tr>)}</tbody>
+          <thead><tr>{['Medio', 'Tipo', 'Sección', 'Estado', 'Acción'].map(titulo =>
+            <th key={titulo} scope="col">{titulo}</th>)}</tr></thead>
+          <tbody>{medios.map(medio => {
+            const formulario = `editar-medio-${medio.id}`
+            return <tr key={medio.id}>
+              <td>{medio.nombre}</td>
+              <td><TipoMedio form={formulario} name="tipo" defaultValue={medio.tipo}
+                aria-label={`Tipo de ${medio.nombre}`} /></td>
+              <td><input form={formulario} name="ruta" defaultValue={medio.ruta ?? ''}
+                aria-label={`Sección de ${medio.nombre}`} placeholder="—" /></td>
+              <td>{medio.activo ? 'Activo' : 'Inactivo'}</td>
+              <td><form id={formulario} className="acciones-medio" onSubmit={e => guardar(e, medio)}>
+                <button disabled={guardando}>Guardar</button>
+                <button type="button" className="secundario" disabled={guardando}
+                  onClick={() => actualizar(medio, { activo: !medio.activo })}>
+                  {medio.activo ? 'Desactivar' : 'Activar'}
+                </button>
+              </form></td>
+            </tr>
+          })}</tbody>
         </table></div>}
       {!cargando && !error && medios.length === 0 && <p>No hay medios registrados.</p>}
     </section>
     <section className="panel bloque">
       <h2>Pipeline de análisis</h2>
-      <button disabled={ejecutando} onClick={ejecutar}>Ejecutar pipeline ahora</button>
+      <form onSubmit={ejecutar} noValidate>
+        <div className="formulario-linea">
+          <label>Periodo de búsqueda
+            <select value={periodo} onChange={e => setPeriodo(e.target.value)}>
+              {Object.entries(periodos).map(([valor, texto]) => <option value={valor} key={valor}>{texto}</option>)}
+              <option value="personalizado">Rango personalizado</option>
+            </select>
+          </label>
+          {periodo === 'personalizado' && <>
+            <label>Desde<input type="date" required value={desde} onChange={e => setDesde(e.target.value)} /></label>
+            <label>Hasta<input type="date" required value={hasta} onChange={e => setHasta(e.target.value)} /></label>
+          </>}
+        </div>
+        <p>La ejecución manual procesa como máximo 2 búsquedas y 10 artículos. Para cargar años completos usa el comando <code>carga_historica</code> en el servidor.</p>
+        {errorPipeline && <p role="alert">{errorPipeline}</p>}
+        <button disabled={ejecutando}>Ejecutar pipeline ahora</button>
+      </form>
       {ejecutando && <p role="status"><span className="spinner" aria-hidden="true" /> Ejecutando pipeline…</p>}
-      {errorPipeline && <p role="alert">{errorPipeline}</p>}
       {resumen && <div role="status">
         <p>Estado: {resumen.estado}</p>
         <dl>{[
           ['consultas_serper', 'Consultas Serper'],
+          ['consultas_omitidas', 'Búsquedas omitidas (ya realizadas)'],
+          ['duplicados', 'Notas duplicadas evitadas'],
           ['articulos_nuevos', 'Artículos nuevos'],
           ['descargados', 'Artículos descargados'],
           ['analizados', 'Artículos analizados'],
@@ -127,6 +246,25 @@ export default function Medios() {
         ].map(([clave, etiqueta]) => Number.isFinite(resumen[clave]) &&
           <div key={clave}><dt>{etiqueta}</dt><dd>{resumen[clave]}</dd></div>)}</dl>
       </div>}
+    </section>
+    <section className="panel bloque">
+      <h2>Últimas búsquedas</h2>
+      {cargandoHistorial ? <p role="status">Cargando búsquedas…</p> :
+        errorHistorial ? <p role="alert">{errorHistorial}</p> :
+          busquedas.length === 0 ? <p>No hay búsquedas registradas.</p> :
+            <div className="tabla" tabIndex="0" role="region" aria-label="Últimas búsquedas"><table>
+              <thead><tr>{['Fecha', 'Medio', 'Periodo', 'Página', 'Resultados', 'Nuevos', 'Estado HTTP'].map(titulo =>
+                <th key={titulo} scope="col">{titulo}</th>)}</tr></thead>
+              <tbody>{busquedas.map(busqueda => <tr key={busqueda.id}>
+                <td>{busqueda.fecha ? formatoFecha.format(new Date(busqueda.fecha)) : '—'}</td>
+                <td>{busqueda.medio_nombre ?? busqueda.medio ?? '—'}</td>
+                <td>{textoPeriodo(busqueda.tbs)}</td>
+                <td>{busqueda.pagina ?? '—'}</td>
+                <td>{busqueda.resultados ?? '—'}</td>
+                <td>{busqueda.nuevos ?? '—'}</td>
+                <td>{busqueda.estado_http ?? busqueda.status_http ?? busqueda.http_status ?? '—'}</td>
+              </tr>)}</tbody>
+            </table></div>}
     </section>
   </>
 }

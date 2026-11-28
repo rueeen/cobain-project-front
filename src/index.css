@@ -58,3 +58,6 @@ td { min-width: 5rem; }
   .campo-filtro, .formulario-linea label { width: 100%; }
   .grafico { padding-inline: .55rem; }
 }
+
+.acciones-medio { display: flex; flex-wrap: wrap; gap: .5rem; }
+.filtro-grafico { width: fit-content; margin-bottom: .75rem; }

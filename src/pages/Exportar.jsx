@@ -33,8 +33,10 @@ export default function Exportar() {
       <h2>Libro Excel del observatorio</h2>
       <ul>
         <li><strong>Casos</strong> reúne los registros codificados y sus categorías por alias.</li>
-        <li><strong>Artículos</strong> reúne las notas analizadas y los indicadores de cumplimiento de pautas OMS.</li>
-        <li><strong>Estadísticas</strong> presenta los conteos agregados para comparar las fuentes.</li>
+        <li><strong>Articulos</strong> reúne las notas analizadas y los indicadores de cumplimiento de pautas OMS.</li>
+        <li><strong>DEIS</strong> reúne los datos oficiales de referencia.</li>
+        <li><strong>Resumen</strong> presenta los gráficos del observatorio.</li>
+        <li><strong>Instrucciones</strong> explica cómo crear una tabla dinámica.</li>
       </ul>
       <button disabled={cargando} onClick={descargar}>{cargando ? 'Descargando…' : 'Descargar Excel'}</button>
       {error && <p role="alert">{error}</p>}

@@ -1,17 +1,27 @@
 import { useEffect, useState } from 'react'
 import api from '../api'
-import Filtros, { aliasCategoria, filtrosDemograficos, parametros } from '../components/Filtros'
+import Filtros, { aliasCategoria, filtrosDemograficos, opcionesSexo, parametros } from '../components/Filtros'
 
 const columnas = [
   ['codigo', 'Código'], ['anio', 'Año'], ['mes', 'Mes'], ['sexo', 'Sexo'], ['edad', 'Edad'],
-  ['tramo', 'Tramo'], ['sector', 'Sector'], ['categoria_alias', 'Categoría'],
-  ['numero_fuentes', 'N.º de fuentes'], ['confianza', 'Confianza'],
+  ['tramo_etario', 'Tramo'], ['sector', 'Sector'], ['alias_categoria', 'Categoría'],
+  ['n_fuentes', 'N.º de fuentes'], ['confianza', 'Confianza'],
 ]
+
+const sectores = ['Arica urbano', 'Valle de Azapa', 'Valle de Lluta', 'Otra comuna', 'Sin dato']
+const formatoConfianza = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 2 })
+
+function valorColumna(caso, clave) {
+  const valor = caso[clave]
+  if (clave === 'alias_categoria') return aliasCategoria(valor)
+  if (clave === 'sexo') return opcionesSexo.find(opcion => opcion.valor === valor)?.etiqueta ?? '—'
+  if (clave === 'confianza') return Number.isFinite(valor) ? `${formatoConfianza.format(valor * 100)} %` : '—'
+  return valor ?? '—'
+}
 
 export default function Casos() {
   const [valores, setValores] = useState({})
   const [casos, setCasos] = useState([])
-  const [sectores, setSectores] = useState([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
 
@@ -25,7 +35,6 @@ export default function Casos() {
         const { data } = await api.get('/casos/', { params, signal: control.signal })
         if (!Array.isArray(data)) throw new Error("Se esperaba una lista")
         setCasos(data)
-        if (!Object.keys(params).length) setSectores([...new Set(data.map(caso => caso.sector).filter(Boolean))].sort())
       } catch {
         if (!control.signal.aborted) setError('No fue posible cargar los casos.')
       } finally {
@@ -46,7 +55,7 @@ export default function Casos() {
         <div className="panel tabla" tabIndex="0" role="region" aria-label="Casos registrados"><table>
           <thead><tr>{columnas.map(([clave, titulo]) => <th key={clave} scope="col">{titulo}</th>)}</tr></thead>
           <tbody>{casos.map(caso => <tr key={caso.codigo}>{columnas.map(([clave]) =>
-            <td key={clave}>{clave === 'categoria_alias' ? aliasCategoria(caso[clave]) : caso[clave] ?? '—'}</td>
+            <td key={clave}>{valorColumna(caso, clave)}</td>
           )}</tr>)}</tbody>
         </table></div>}
   </>

@@ -39,12 +39,17 @@ export default function Medios() {
         setError('Ingresa un nombre y una URL HTTP o HTTPS.')
         return
       }
-      const { data } = await api.post('/medios/', { nombre: nombre.trim(), url: direccion.href, activo: true })
+      const dominio = direccion.hostname.toLowerCase().replace(/^www\./, '')
+      const { data } = await api.post('/medios/', { nombre: nombre.trim(), dominio, activo: true })
       setMedios(lista => [...lista, data])
       setNombre('')
       setUrl('')
-    } catch {
-      setError('No fue posible agregar el medio.')
+    } catch (fallo) {
+      const respuesta = fallo.response
+      const datos = respuesta?.status === 400 ? respuesta.data : null
+      const mensaje = typeof datos === 'string' ? datos : Object.entries(datos ?? {})
+        .map(([campo, errores]) => `${campo}: ${[errores].flat().join(', ')}`).join(' ')
+      setError(mensaje || 'No fue posible agregar el medio.')
     } finally {
       setGuardando(false)
     }
@@ -70,8 +75,10 @@ export default function Medios() {
     try {
       const { data } = await api.post('/pipeline/ejecutar/', null, { timeout: 120000 })
       setResumen(data)
-    } catch {
-      setErrorPipeline('No fue posible obtener el resultado del pipeline.')
+    } catch (fallo) {
+      const respuesta = fallo.response
+      const detalle = respuesta?.status === 503 ? respuesta.data?.detail : null
+      setErrorPipeline(detalle || 'No fue posible obtener el resultado del pipeline.')
     } finally {
       setEjecutando(false)
     }
@@ -105,11 +112,18 @@ export default function Medios() {
       {ejecutando && <p role="status"><span className="spinner" aria-hidden="true" /> Ejecutando pipeline…</p>}
       {errorPipeline && <p role="alert">{errorPipeline}</p>}
       {resumen && <div role="status">
-        <p>Pipeline completado.</p>
+        <p>Estado: {resumen.estado}</p>
         <dl>{[
-          ['medios_procesados', 'Medios procesados'], ['articulos_encontrados', 'Artículos encontrados'],
-          ['articulos_analizados', 'Artículos analizados'], ['casos_registrados', 'Casos registrados'],
           ['consultas_serper', 'Consultas Serper'],
+          ['articulos_nuevos', 'Artículos nuevos'],
+          ['descargados', 'Artículos descargados'],
+          ['analizados', 'Artículos analizados'],
+          ['descartados', 'Artículos descartados'],
+          ['casos_creados', 'Casos creados'],
+          ['casos_fusionados', 'Casos fusionados'],
+          ['errores_serper', 'Errores de Serper'],
+          ['errores_descarga', 'Errores de descarga'],
+          ['errores_analisis', 'Errores de análisis'],
         ].map(([clave, etiqueta]) => Number.isFinite(resumen[clave]) &&
           <div key={clave}><dt>{etiqueta}</dt><dd>{resumen[clave]}</dd></div>)}</dl>
       </div>}

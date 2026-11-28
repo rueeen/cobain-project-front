@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import api from '../api'
 import Filtros from '../components/Filtros'
 
@@ -45,8 +45,22 @@ function opcionesHistorial(valores) {
   return [...new Set(valores.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es-CL'))
 }
 
+const tiposFuente = { html: 'Página', rss: 'RSS', wordpress_api: 'WordPress' }
+
+function EnlaceFuente({ url }) {
+  // Solo los enlaces web se pueden abrir desde la tabla.
+  return typeof url === 'string' && /^https?:\/\//i.test(url)
+    ? <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+    : url || '—'
+}
+
 export default function Medios() {
   const [medios, setMedios] = useState([])
+  const [fuentes, setFuentes] = useState([])
+  const [cargandoFuentes, setCargandoFuentes] = useState(true)
+  const [operacionFuente, setOperacionFuente] = useState(null)
+  const [errorFuentes, setErrorFuentes] = useState('')
+  const [resultadosFuente, setResultadosFuente] = useState({})
   const [nombre, setNombre] = useState('')
   const [url, setUrl] = useState('')
   const [tipo, setTipo] = useState('local')
@@ -80,6 +94,23 @@ export default function Medios() {
       }
     }
     cargarMedios()
+    return () => control.abort()
+  }, [])
+
+  useEffect(() => {
+    const control = new AbortController()
+    async function cargarFuentes() {
+      try {
+        const { data } = await api.get('/fuentes/', { signal: control.signal })
+        if (!Array.isArray(data)) throw new Error('Se esperaba una lista')
+        setFuentes(data)
+      } catch {
+        if (!control.signal.aborted) setErrorFuentes('No fue posible cargar las fuentes.')
+      } finally {
+        if (!control.signal.aborted) setCargandoFuentes(false)
+      }
+    }
+    cargarFuentes()
     return () => control.abort()
   }, [])
 
@@ -181,6 +212,58 @@ export default function Medios() {
     }
   }
 
+  async function agregarFuente(evento) {
+    evento.preventDefault()
+    const formulario = evento.currentTarget
+    const campos = new FormData(formulario)
+    setOperacionFuente('agregar')
+    setErrorFuentes('')
+    try {
+      const { data } = await api.post('/fuentes/', {
+        medio: Number(campos.get('medio')),
+        tipo: campos.get('tipo'),
+        url_listado: campos.get('url_listado').trim(),
+        patron_paginacion: campos.get('patron_paginacion').trim(),
+        patron_url_nota: campos.get('patron_url_nota').trim(),
+        max_paginas_diario: Number(campos.get('max_paginas_diario')),
+        max_paginas_historico: Number(campos.get('max_paginas_historico')),
+      })
+      setFuentes(lista => [...lista, data])
+      formulario.reset()
+    } catch (fallo) {
+      setErrorFuentes(mensajeApi(fallo, 'No fue posible agregar la fuente.'))
+    } finally {
+      setOperacionFuente(null)
+    }
+  }
+
+  async function alternarFuente(fuente) {
+    setOperacionFuente('activar')
+    setErrorFuentes('')
+    try {
+      const { data } = await api.patch(`/fuentes/${encodeURIComponent(fuente.id)}/`, { activa: !fuente.activa })
+      setFuentes(lista => lista.map(item => item.id === fuente.id ? { ...item, ...data } : item))
+    } catch (fallo) {
+      setErrorFuentes(mensajeApi(fallo, 'No fue posible cambiar el estado de la fuente.'))
+    } finally {
+      setOperacionFuente(null)
+    }
+  }
+
+  async function probarFuente(fuente) {
+    setOperacionFuente(fuente.id)
+    setResultadosFuente(resultados => ({ ...resultados, [fuente.id]: null }))
+    try {
+      const { data } = await api.post(`/fuentes/${encodeURIComponent(fuente.id)}/probar/`)
+      setResultadosFuente(resultados => ({ ...resultados, [fuente.id]: { datos: data } }))
+    } catch (fallo) {
+      const error = mensajeApi(fallo, 'No fue posible probar la fuente.')
+      setResultadosFuente(resultados => ({ ...resultados, [fuente.id]: { error } }))
+    } finally {
+      setOperacionFuente(null)
+    }
+  }
+
   const camposHistorial = [
     { nombre: 'medio', etiqueta: 'Medio', opciones: opcionesHistorial(busquedas.map(nombreMedio)) },
     { nombre: 'termino', etiqueta: 'Término', opciones: opcionesHistorial(busquedas.map(busqueda => busqueda.termino)) },
@@ -230,6 +313,76 @@ export default function Medios() {
       {!cargando && !error && medios.length === 0 && <p>No hay medios registrados.</p>}
     </section>
     <section className="panel bloque">
+      <h2>Fuentes</h2>
+      <h3>Agregar fuente</h3>
+      <form className="formulario-linea" onSubmit={agregarFuente}>
+        <div className="campo-filtro">
+          <label htmlFor="fuente-medio">Medio</label>
+          <select id="fuente-medio" name="medio" defaultValue="" required>
+            <option value="" disabled>Selecciona un medio</option>
+            {medios.map(medio => <option key={medio.id} value={medio.id}>{medio.nombre}</option>)}
+          </select>
+        </div>
+        <div className="campo-filtro">
+          <label htmlFor="fuente-tipo">Tipo de fuente</label>
+          <select id="fuente-tipo" name="tipo" defaultValue="html">
+            {Object.entries(tiposFuente).map(([valor, etiqueta]) => <option key={valor} value={valor}>{etiqueta}</option>)}
+          </select>
+        </div>
+        <label>URL del listado<input name="url_listado" type="url" required /></label>
+        <label>Patrón de paginación
+          <input name="patron_paginacion" aria-describedby="ayuda-paginacion-fuente" />
+          <small id="ayuda-paginacion-fuente">Usa {'{n}'} para el número de página</small>
+        </label>
+        <label>Patrón de URL de nota (regex)<input name="patron_url_nota" required /></label>
+        <label>Páginas máximas por día<input name="max_paginas_diario" type="number" min="1" defaultValue="1" required /></label>
+        <label>Páginas máximas para el histórico<input name="max_paginas_historico" type="number" min="1" defaultValue="1" required /></label>
+        <button disabled={cargando || cargandoFuentes || operacionFuente !== null}>Agregar fuente</button>
+      </form>
+      {errorFuentes && <p role="alert">{errorFuentes}</p>}
+      {cargandoFuentes ? <p role="status">Cargando fuentes…</p> : fuentes.length ? (
+        <div className="tabla" tabIndex="0" role="region" aria-label="Fuentes registradas"><table>
+          <thead><tr>{['Medio', 'Tipo', 'URL del listado', 'Activa', 'Última lectura', 'Último estado', 'Acciones'].map(titulo =>
+            <th key={titulo} scope="col">{titulo}</th>
+          )}</tr></thead>
+          <tbody>{fuentes.map(fuente => {
+            const resultado = resultadosFuente[fuente.id]
+            const datos = resultado?.datos
+            return <Fragment key={fuente.id}>
+              <tr>
+                <td>{fuente.medio_nombre ?? '—'}</td>
+                <td>{tiposFuente[fuente.tipo] ?? '—'}</td>
+                <td><EnlaceFuente url={fuente.url_listado} /></td>
+                <td><span aria-label={fuente.activa ? 'Sí' : 'No'}>{fuente.activa ? '✓' : '✗'}</span></td>
+                <td>{fuente.ultima_lectura ? formatoFecha.format(new Date(fuente.ultima_lectura)) : '—'}</td>
+                <td>{fuente.ultimo_estado ?? '—'}</td>
+                <td><div className="acciones-medio">
+                  <button type="button" className="secundario" disabled={operacionFuente !== null}
+                    onClick={() => alternarFuente(fuente)}>{fuente.activa ? 'Desactivar' : 'Activar'}</button>
+                  <button type="button" disabled={operacionFuente !== null}
+                    onClick={() => probarFuente(fuente)}>Probar</button>
+                </div></td>
+              </tr>
+              {(operacionFuente === fuente.id || resultado) && <tr><td colSpan={7}>
+                {operacionFuente === fuente.id && <p role="status">Probando fuente…</p>}
+                {resultado?.error && <p role="alert">{resultado.error}</p>}
+                {datos && <div role="status">
+                  <dl>
+                    <div><dt>URLs encontradas</dt><dd>{datos.urls_encontradas ?? datos.encontradas ?? '—'}</dd></div>
+                    <div><dt>URLs que cumplen el patrón</dt><dd>{datos.urls_validas ?? datos.validas ?? '—'}</dd></div>
+                    <div><dt>Nuevas</dt><dd>{datos.urls_nuevas ?? datos.nuevas ?? '—'}</dd></div>
+                  </dl>
+                  {Array.isArray(datos.ejemplos) && datos.ejemplos.length > 0 && <ul>{datos.ejemplos.slice(0, 5).map(url =>
+                    <li key={url}><EnlaceFuente url={url} /></li>
+                  )}</ul>}
+                </div>}
+              </td></tr>}
+            </Fragment>
+          })}</tbody>
+        </table></div>
+      ) : !errorFuentes && <p>No hay fuentes registradas.</p>}
+    </section>
+    <section className="panel bloque">
       <h2>Pipeline de análisis</h2>
       <form onSubmit={ejecutar} noValidate>
         <div className="formulario-linea">
@@ -244,16 +397,24 @@ export default function Medios() {
             <label>Hasta<input type="date" required value={hasta} onChange={e => setHasta(e.target.value)} /></label>
           </>}
         </div>
+        <p>El periodo aplica a Serper (opcional). Las fuentes directas leen siempre las notas más recientes.</p>
         <p>La búsqueda diaria automática revisa cada combinación de medio y término una vez cada 7 días. La ejecución manual procesa como máximo 2 búsquedas y 10 artículos.</p>
         {errorPipeline && <p role="alert">{errorPipeline}</p>}
         <button disabled={ejecutando}>Ejecutar pipeline ahora</button>
       </form>
       {ejecutando && <p role="status"><span className="spinner" aria-hidden="true" /> Ejecutando pipeline…</p>}
-      {resumen?.estado === 'sin_consultas' ? (
+      {resumen?.estado === 'sin_fuentes' ? (
+        <p role="status">No hay fuentes activas. Activa una fuente o habilita Serper en el servidor.</p>
+      ) : resumen?.estado === 'sin_consultas' ? (
         <p role="status">No hay consultas activas. Ejecuta <code>sembrar_consultas</code> en el servidor.</p>
       ) : resumen && <div role="status">
         {resumen.estado && <p>Estado: {resumen.estado}</p>}
         <dl>{[
+          ['fuentes_leidas', 'Fuentes leídas'],
+          ['paginas_leidas', 'Páginas leídas'],
+          ['urls_nuevas_listados', 'Notas nuevas en listados'],
+          ['sin_coincidencia', 'Notas sin relación con el tema'],
+          ['errores_fuente', 'Errores de fuentes'],
           ['consultas_serper', 'Consultas Serper'],
           ['consultas_omitidas', 'Búsquedas omitidas (ya realizadas)'],
           ['duplicados', 'Notas duplicadas evitadas'],
@@ -278,13 +439,14 @@ export default function Medios() {
     <section className="panel bloque">
       <h2>Últimas búsquedas</h2>
       {cargandoHistorial ? <p role="status">Cargando búsquedas…</p> :
-        errorHistorial ? <p role="alert">{errorHistorial}</p> : <>
+        errorHistorial ? <p role="alert">{errorHistorial}</p> :
+          busquedas.length === 0 ? <p>Serper está desactivado o sin uso</p> : <>
           <Filtros campos={camposHistorial} valores={filtrosHistorial} onChange={setFiltrosHistorial} />
           <p role="status">
             Búsquedas: {visibles.length} · Nuevos: {nuevos} · Búsquedas con 0 resultados: {sinResultados}
           </p>
           {visibles.length === 0 ? (
-            <p>{busquedas.length ? 'No hay búsquedas que coincidan con los filtros.' : 'No hay búsquedas registradas.'}</p>
+            <p>No hay búsquedas que coincidan con los filtros.</p>
           ) : (
             <div className="tabla" tabIndex="0" role="region" aria-label="Últimas búsquedas"><table>
               <thead><tr>{[

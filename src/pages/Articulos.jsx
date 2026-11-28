@@ -2,6 +2,23 @@ import { useEffect, useState } from 'react'
 import api from '../api'
 import Filtros, { parametros } from '../components/Filtros'
 
+const estados = ['pendiente', 'descargado', 'analizado', 'descartado', 'error'].map(valor => ({
+  valor, etiqueta: valor[0].toUpperCase() + valor.slice(1),
+}))
+
+const tiposNota = {
+  caso: 'Caso',
+  estadistica: 'Estadística',
+  campaña_prevencion: 'Campaña de prevención',
+  opinion: 'Opinión',
+  otro: 'Otro',
+}
+
+function fechaPublicacion(fecha) {
+  // Django envía una fecha de calendario ISO, sin hora ni zona horaria.
+  return fecha ? fecha.split('-').reverse().join('-') : '—'
+}
+
 function enlaceSeguro(valor) {
   try {
     const url = new URL(valor)
@@ -19,7 +36,7 @@ function Indicador({ valor }) {
 export default function Articulos() {
   const [valores, setValores] = useState({})
   const [articulos, setArticulos] = useState([])
-  const [opciones, setOpciones] = useState({ estado: [], medio: [] })
+  const [medios, setMedios] = useState([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
 
@@ -34,8 +51,9 @@ export default function Articulos() {
         if (!Array.isArray(data)) throw new Error('Se esperaba una lista')
         setArticulos(data)
         if (!Object.keys(params).length) {
-          const opcionesDe = campo => [...new Set(data.map(nota => nota[campo]).filter(Boolean))].sort()
-          setOpciones({ estado: opcionesDe('estado'), medio: opcionesDe('medio') })
+          const nombresPorId = new Map(data.map(nota => [nota.medio, nota.medio_nombre]))
+          setMedios(Array.from(nombresPorId, ([valor, etiqueta]) => ({ valor, etiqueta }))
+            .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, 'es-CL')))
         }
       } catch {
         if (!control.signal.aborted) setError('No fue posible cargar los artículos.')
@@ -48,8 +66,8 @@ export default function Articulos() {
   }, [valores])
 
   const campos = [
-    { nombre: 'estado', etiqueta: 'Estado', opciones: opciones.estado },
-    { nombre: 'medio', etiqueta: 'Medio', opciones: opciones.medio },
+    { nombre: 'estado', etiqueta: 'Estado', opciones: estados },
+    { nombre: 'medio', etiqueta: 'Medio', opciones: medios },
   ]
 
   return <>
@@ -63,10 +81,10 @@ export default function Articulos() {
           <tbody>{articulos.map(nota => {
             const enlace = enlaceSeguro(nota.url)
             return <tr key={nota.id ?? nota.url}>
-              <td>{nota.medio}</td><td>{nota.fecha}</td>
+              <td>{nota.medio_nombre}</td><td>{fechaPublicacion(nota.fecha_publicacion)}</td>
               <td>{enlace ? <a href={enlace} target="_blank" rel="noopener noreferrer">{nota.titulo}</a> : nota.titulo}</td>
-              <td>{nota.tipo_nota}</td>
-              <td><Indicador valor={nota.cumple_oms} /></td>
+              <td>{tiposNota[nota.tipo_nota] ?? '—'}</td>
+              <td><Indicador valor={nota.cumple_pautas_oms} /></td>
               <td><Indicador valor={nota.incluye_linea_ayuda} /></td>
             </tr>
           })}</tbody>

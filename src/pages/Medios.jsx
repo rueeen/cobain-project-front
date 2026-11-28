@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import api from '../api'
 import Filtros from '../components/Filtros'
+import EstadoDeis, { periodoDeis } from '../components/EstadoDeis'
 
 const periodos = {
   d: 'Último día', w: 'Última semana', m: 'Último mes', y: 'Último año',
@@ -61,6 +62,13 @@ export default function Medios() {
   const [operacionFuente, setOperacionFuente] = useState(null)
   const [errorFuentes, setErrorFuentes] = useState('')
   const [resultadosFuente, setResultadosFuente] = useState({})
+  const [deis, setDeis] = useState(null)
+  const [errorDeis, setErrorDeis] = useState('')
+  const [cargandoDeis, setCargandoDeis] = useState(true)
+  const [versionDeis, setVersionDeis] = useState(0)
+  const [actualizandoDeis, setActualizandoDeis] = useState(false)
+  const [resumenDeis, setResumenDeis] = useState(null)
+  const [errorActualizacionDeis, setErrorActualizacionDeis] = useState('')
   const [nombre, setNombre] = useState('')
   const [url, setUrl] = useState('')
   const [tipo, setTipo] = useState('local')
@@ -132,6 +140,41 @@ export default function Medios() {
     cargarHistorial()
     return () => control.abort()
   }, [versionHistorial])
+
+  useEffect(() => {
+    const control = new AbortController()
+    async function cargarDeis() {
+      setCargandoDeis(true)
+      setErrorDeis('')
+      try {
+        const { data } = await api.get('/deis/estado/', { signal: control.signal })
+        setDeis(data)
+      } catch (fallo) {
+        if (!control.signal.aborted) {
+          setErrorDeis(fallo.response?.data?.detail || 'No fue posible consultar el estado del DEIS.')
+        }
+      } finally {
+        if (!control.signal.aborted) setCargandoDeis(false)
+      }
+    }
+    cargarDeis()
+    return () => control.abort()
+  }, [versionDeis])
+
+  async function actualizarDeis() {
+    setActualizandoDeis(true)
+    setResumenDeis(null)
+    setErrorActualizacionDeis('')
+    try {
+      const { data } = await api.post('/deis/actualizar/', null, { timeout: 300000 })
+      setResumenDeis(data)
+      setVersionDeis(version => version + 1)
+    } catch (fallo) {
+      setErrorActualizacionDeis(fallo.response?.data?.detail || 'No fue posible actualizar los datos DEIS.')
+    } finally {
+      setActualizandoDeis(false)
+    }
+  }
 
   async function agregar(evento) {
     evento.preventDefault()
@@ -355,7 +398,10 @@ export default function Medios() {
                 <td><EnlaceFuente url={fuente.url_listado} /></td>
                 <td><span aria-label={fuente.activa ? 'Sí' : 'No'}>{fuente.activa ? '✓' : '✗'}</span></td>
                 <td>{fuente.ultima_lectura ? formatoFecha.format(new Date(fuente.ultima_lectura)) : '—'}</td>
-                <td>{fuente.ultimo_estado ?? '—'}</td>
+                <td>
+                  {fuente.ultimo_estado ?? '—'}
+                  {fuente.ultimo_error_detalle && <div><small>{fuente.ultimo_error_detalle}</small></div>}
+                </td>
                 <td><div className="acciones-medio">
                   <button type="button" className="secundario" disabled={operacionFuente !== null}
                     onClick={() => alternarFuente(fuente)}>{fuente.activa ? 'Desactivar' : 'Activar'}</button>
@@ -381,6 +427,25 @@ export default function Medios() {
           })}</tbody>
         </table></div>
       ) : !errorFuentes && <p>No hay fuentes registradas.</p>}
+    </section>
+    <section className="panel bloque">
+      <h2>Datos oficiales DEIS</h2>
+      <EstadoDeis datos={deis} error={errorDeis} cargando={cargandoDeis} />
+      <button type="button" disabled={actualizandoDeis} onClick={actualizarDeis}>Buscar y actualizar</button>
+      {actualizandoDeis && <p role="status"><span className="spinner" aria-hidden="true" /> Actualizando datos DEIS…</p>}
+      {errorActualizacionDeis && <p role="alert">{errorActualizacionDeis}</p>}
+      {resumenDeis && (
+        resumenDeis.estado === 'ya_importada' || resumenDeis.ya_importada === true
+          ? <p role="status">La base más reciente ya está importada.</p>
+          : <div role="status">
+            <dl>
+              <div><dt>URL usada</dt><dd><EnlaceFuente url={resumenDeis.url ?? resumenDeis.url_descarga} /></dd></div>
+              <div><dt>Años</dt><dd>{periodoDeis(resumenDeis) || '—'}</dd></div>
+              <div><dt>Filas leídas</dt><dd>{resumenDeis.filas_leidas ?? '—'}</dd></div>
+              <div><dt>Defunciones incluidas</dt><dd>{resumenDeis.defunciones_incluidas ?? '—'}</dd></div>
+            </dl>
+          </div>
+      )}
     </section>
     <section className="panel bloque">
       <h2>Pipeline de análisis</h2>

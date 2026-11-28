@@ -3,6 +3,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Pie, PieChart, ResponsiveContaine
 import Filtros, { aliasCategoria, filtrosDemograficos, opcionesSexo, parametros, tramos } from '../components/Filtros'
 import TarjetaResumen from '../components/TarjetaResumen'
 import api from '../api'
+import EstadoDeis from '../components/EstadoDeis'
 
 const colores = ['#315676', '#608696', '#507363', '#82719c', '#9a774d']
 
@@ -26,7 +27,7 @@ function agruparTramos(filas) {
   return tramos.filter(tramo => grupos.has(tramo)).map(tramo => grupos.get(tramo))
 }
 
-function GraficoBarras({ titulo, filas, eje, series, children }) {
+function GraficoBarras({ titulo, filas, eje, series, children, nota }) {
   return <section className="panel grafico">
     <h2>{titulo}</h2>
     {children}
@@ -42,12 +43,16 @@ function GraficoBarras({ titulo, filas, eje, series, children }) {
           <Bar key={clave} dataKey={clave} name={nombre} yAxisId={porcentaje ? 'porcentaje' : 'cantidad'} unit={porcentaje ? '%' : undefined} fill={colores[indice]} />)}
       </BarChart>
     </ResponsiveContainer> : <p>Sin datos para mostrar.</p>}
+    {nota && <p>{nota}</p>}
   </section>
 }
 
 export default function Dashboard() {
   const [resumen, setResumen] = useState(null)
   const [errorResumen, setErrorResumen] = useState('')
+  const [deis, setDeis] = useState(null)
+  const [errorDeis, setErrorDeis] = useState('')
+  const [cargandoDeis, setCargandoDeis] = useState(true)
   const [tipoMedio, setTipoMedio] = useState('')
   const [valores, setValores] = useState({})
   const [datos, setDatos] = useState(null)
@@ -70,6 +75,22 @@ export default function Dashboard() {
 
   useEffect(() => {
     const control = new AbortController()
+    async function cargarDeis() {
+      try {
+        const { data } = await api.get('/deis/estado/', { signal: control.signal })
+        setDeis(data)
+      } catch {
+        if (!control.signal.aborted) setErrorDeis('No fue posible consultar el estado del DEIS.')
+      } finally {
+        if (!control.signal.aborted) setCargandoDeis(false)
+      }
+    }
+    cargarDeis()
+    return () => control.abort()
+  }, [])
+
+  useEffect(() => {
+    const control = new AbortController()
     async function cargarEstadisticas() {
       setCargando(true)
       setError('')
@@ -86,6 +107,9 @@ export default function Dashboard() {
     return () => control.abort()
   }, [valores])
 
+  const casosPorAnio = (datos?.por_anio ?? []).map(fila => ({
+    ...fila, deis: fila.deis ?? 0, etiquetaAnio: `${fila.anio}${fila.deis_preliminar ? '*' : ''}`,
+  }))
   const categorias = (datos?.por_alias ?? []).flatMap(({ alias: valor, cantidad }, indice) => {
     const alias = aliasCategoria(valor)
     return alias === '—' || !Number.isFinite(cantidad) || cantidad <= 0
@@ -105,11 +129,13 @@ export default function Dashboard() {
       <TarjetaResumen titulo="Pendientes de reintento" valor={resumen?.pendientes_reintento} />
       <TarjetaResumen titulo="Notas descartadas por prefiltro" valor={resumen?.articulos_sin_coincidencia} />
     </dl>
+    <EstadoDeis datos={deis} error={errorDeis} cargando={cargandoDeis} />
     <Filtros campos={filtrosDemograficos} valores={valores} onChange={setValores} />
     {cargando && <p role="status">Cargando estadísticas…</p>}
     {error && <p role="alert">{error}</p>}
     {!cargando && !error && datos && <div className="graficos">
-      <GraficoBarras titulo="Casos por año · prensa y DEIS" filas={(datos.por_anio ?? []).map(fila => ({ ...fila, deis: fila.deis ?? 0 }))} eje="anio" series={[
+      <GraficoBarras titulo="Casos por año · prensa y DEIS" filas={casosPorAnio} eje="etiquetaAnio"
+        nota={casosPorAnio.some(fila => fila.deis_preliminar) ? '* Cifras DEIS preliminares.' : undefined} series={[
         { clave: 'prensa', nombre: 'Prensa' }, { clave: 'deis', nombre: 'DEIS' },
       ]} />
       <GraficoBarras titulo="Casos por tramo etario y sexo" filas={agruparTramos(datos.por_tramo_sexo ?? [])} eje="tramo"

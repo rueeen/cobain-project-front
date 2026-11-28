@@ -26,9 +26,10 @@ function agruparTramos(filas) {
   return tramos.filter(tramo => grupos.has(tramo)).map(tramo => grupos.get(tramo))
 }
 
-function GraficoBarras({ titulo, filas, eje, series }) {
+function GraficoBarras({ titulo, filas, eje, series, children }) {
   return <section className="panel grafico">
     <h2>{titulo}</h2>
+    {children}
     {filas.length ? <ResponsiveContainer width="100%" height={290}>
       <BarChart data={filas} margin={{ bottom: 22 }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -47,6 +48,7 @@ function GraficoBarras({ titulo, filas, eje, series }) {
 export default function Dashboard() {
   const [resumen, setResumen] = useState(null)
   const [errorResumen, setErrorResumen] = useState('')
+  const [tipoMedio, setTipoMedio] = useState('')
   const [valores, setValores] = useState({})
   const [datos, setDatos] = useState(null)
   const [cargando, setCargando] = useState(true)
@@ -99,6 +101,8 @@ export default function Dashboard() {
       <TarjetaResumen titulo="Artículos analizados" valor={resumen?.articulos_analizados} />
       <TarjetaResumen titulo="Último pipeline" valor={textoPipeline(resumen?.ultimo_pipeline)} />
       <TarjetaResumen titulo="Consultas Serper este mes" valor={resumen?.consultas_serper_mes} />
+      <TarjetaResumen titulo="Duplicados evitados" valor={resumen?.articulos_duplicados} />
+      <TarjetaResumen titulo="Pendientes de reintento" valor={resumen?.pendientes_reintento} />
     </dl>
     <Filtros campos={filtrosDemograficos} valores={valores} onChange={setValores} />
     {cargando && <p role="status">Cargando estadísticas…</p>}
@@ -115,9 +119,17 @@ export default function Dashboard() {
           <PieChart><Pie data={categorias} dataKey="cantidad" nameKey="alias" outerRadius={92} /><Tooltip /><Legend /></PieChart>
         </ResponsiveContainer> : <p>Sin categorías disponibles.</p>}
       </section>
-      <GraficoBarras titulo="Notas por medio y cumplimiento OMS" filas={datos.por_medio ?? []} eje="medio" series={[
+      <GraficoBarras titulo="Notas por medio y cumplimiento OMS" filas={(datos.por_medio ?? []).filter(medio => !tipoMedio || medio.tipo === tipoMedio)} eje="medio" series={[
         { clave: 'notas', nombre: 'Notas' }, { clave: 'porcentaje_oms', nombre: 'Cumplimiento OMS', porcentaje: true },
-      ]} />
+      ]}>
+        <label className="filtro-grafico">Tipo de medio
+          <select value={tipoMedio} onChange={e => setTipoMedio(e.target.value)}>
+            <option value="">Todos</option>
+            <option value="local">Locales</option>
+            <option value="nacional">Nacionales</option>
+          </select>
+        </label>
+      </GraficoBarras>
     </div>}
     <p className="aviso">Los datos de prensa subestiman los casos reales. La fuente oficial de referencia es el DEIS (MINSAL).</p>
   </>

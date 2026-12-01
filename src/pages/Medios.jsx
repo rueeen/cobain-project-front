@@ -46,7 +46,7 @@ function opcionesHistorial(valores) {
   return [...new Set(valores.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es-CL'))
 }
 
-const tiposFuente = { html: 'Página', rss: 'RSS', wordpress_api: 'WordPress' }
+const tiposFuente = { html: 'Página', rss: 'RSS', wordpress_api: 'WordPress', id_secuencial: 'IDs correlativos' }
 
 function EnlaceFuente({ url }) {
   // Solo los enlaces web se pueden abrir desde la tabla.
@@ -268,6 +268,8 @@ export default function Medios() {
         url_listado: campos.get('url_listado').trim(),
         patron_paginacion: campos.get('patron_paginacion').trim(),
         patron_url_nota: campos.get('patron_url_nota').trim(),
+        patron_excluir: campos.get('patron_excluir').trim(),
+        parametros_conservados: campos.get('parametros_conservados').trim(),
         max_paginas_diario: Number(campos.get('max_paginas_diario')),
         max_paginas_historico: Number(campos.get('max_paginas_historico')),
       })
@@ -378,6 +380,16 @@ export default function Medios() {
           <small id="ayuda-paginacion-fuente">Usa {'{n}'} para el número de página</small>
         </label>
         <label>Patrón de URL de nota (regex)<input name="patron_url_nota" required /></label>
+        <div className="campo-filtro">
+          <label htmlFor="fuente-excluir">URLs a excluir (regex)</label>
+          <input id="fuente-excluir" name="patron_excluir" aria-describedby="ayuda-excluir-fuente" />
+          <small id="ayuda-excluir-fuente">Ej.: /(page|category|author)(/|$) para no confundir secciones con notas.</small>
+        </div>
+        <div className="campo-filtro">
+          <label htmlFor="fuente-parametros">Parámetros a conservar</label>
+          <input id="fuente-parametros" name="parametros_conservados" aria-describedby="ayuda-parametros-fuente" />
+          <small id="ayuda-parametros-fuente">Ej.: id, para sitios con URLs tipo page.php?id=123.</small>
+        </div>
         <label>Páginas máximas por día<input name="max_paginas_diario" type="number" min="1" defaultValue="1" required /></label>
         <label>Páginas máximas para el histórico<input name="max_paginas_historico" type="number" min="1" defaultValue="1" required /></label>
         <button disabled={cargando || cargandoFuentes || operacionFuente !== null}>Agregar fuente</button>
@@ -395,7 +407,10 @@ export default function Medios() {
               <tr>
                 <td>{fuente.medio_nombre ?? '—'}</td>
                 <td>{tiposFuente[fuente.tipo] ?? '—'}</td>
-                <td><EnlaceFuente url={fuente.url_listado} /></td>
+                <td>
+                  <EnlaceFuente url={fuente.url_listado} />
+                  {fuente.patron_excluir && <div><small>Excluye: {fuente.patron_excluir}</small></div>}
+                </td>
                 <td><span aria-label={fuente.activa ? 'Sí' : 'No'}>{fuente.activa ? '✓' : '✗'}</span></td>
                 <td>{fuente.ultima_lectura ? formatoFecha.format(new Date(fuente.ultima_lectura)) : '—'}</td>
                 <td>
